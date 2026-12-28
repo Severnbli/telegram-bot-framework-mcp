@@ -7,7 +7,7 @@
 [![Docker pulls](https://img.shields.io/docker/pulls/severnbli/telegram-bot-framework-mcp?logo=docker)](https://hub.docker.com/r/severnbli/telegram-bot-framework-mcp)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![MCP](https://img.shields.io/badge/protocol-MCP-6f42c1)](https://modelcontextprotocol.io)
-[![Framework](https://img.shields.io/badge/TelegramBotBase-8.0.0--preview.2-0088cc?logo=telegram)](https://www.nuget.org/packages/TelegramBotBase)
+[![Framework](https://img.shields.io/badge/TelegramBotBase-8.0.0-0088cc?logo=telegram)](https://www.nuget.org/packages/TelegramBotBase)
 
 [Quick start](#quick-start) · [Tools](#tools) · [Examples](#example-prompts) · [Self-hosting](#hosting-on-a-vps) · [Upgrading](#upgrading-the-framework-version) · [CI](#ci-and-publishing)
 
@@ -16,7 +16,7 @@
 An [MCP](https://modelcontextprotocol.io) server that lets an AI assistant answer questions about
 [MajMcCloud/TelegramBotFramework](https://github.com/MajMcCloud/TelegramBotFramework) (NuGet: `TelegramBotBase`) from the **actual
 source code**, not from memory. It ships as a Docker image with the framework source baked in, pinned to
-**8.0.0-preview.2** (`development` branch, commit `6780abf`), together with a curated how-to guide.
+**8.0.0** (tag `v8.0.0`, commit `5952b7a`), together with a curated how-to guide.
 
 | Feature | |
 |---|---|
@@ -26,11 +26,9 @@ source code**, not from memory. It ships as a Docker image with the framework so
 | **Upgrade helper** | public API diff between any two tags or commits |
 | **Use it your way** | free public endpoint, local Docker (stdio), or your own VPS |
 
-> [!WARNING]
-> 8.0.0-preview.2 is a **preview**; its API can still change before 8.0.0. The builder in this version has an extra
-> *request dispatcher* stage that does not exist in 7.x, so code from the guide will not compile against 7.2.0.
-> To serve 7.2.0 instead, build with `--build-arg TGBOTBASE_REF=13fff09c2736e4616f1d3c5dffe40401b92c81b0
-> --build-arg TGBOTBASE_NUGET_VERSION=7.2.0` and expect the guide's dispatcher parts to be wrong.
+> [!NOTE]
+> TelegramBotBase 8.0.0 requires .NET 10. Start with `BotBaseBuilder.Create(apiKey).WithStartForm<StartForm>().Build()`.
+> For older bots, see the migration table in the framework README.
 
 ## Quick start
 
@@ -39,7 +37,7 @@ Pick one way to connect. Both give the assistant the same tools.
 | Option | Best for | Command |
 |---|---|---|
 | **Hosted (HTTP)** | zero setup | `claude mcp add --transport http tgbotbase https://tbf-mcp.severnbli.dev/mcp` |
-| **Local (stdio)** | reliability, offline | `claude mcp add tgbotbase -- docker run -i --rm severnbli/telegram-bot-framework-mcp:8.0.0-preview.2` |
+| **Local (stdio)** | reliability, offline | `claude mcp add tgbotbase -- docker run -i --rm severnbli/telegram-bot-framework-mcp:8.0.0` |
 
 > [!WARNING]
 > Keep the `-i` flag in the local command. Without it the container's stdin closes and the connection fails immediately.
@@ -55,15 +53,15 @@ Pick one way to connect. Both give the assistant the same tools.
 Use the URL above (plus the `Authorization` header if a token is enabled), or this stdio config:
 ```json
 { "mcpServers": { "tgbotbase": { "command": "docker",
-  "args": ["run", "-i", "--rm", "severnbli/telegram-bot-framework-mcp:8.0.0-preview.2"] } } }
+  "args": ["run", "-i", "--rm", "severnbli/telegram-bot-framework-mcp:8.0.0"] } } }
 ```
 </details>
 
 **Check it works:** run `/mcp` in Claude Code, or ask *"What framework version does tgbotbase serve?"*
-The answer should mention `8.0.0-preview.2` and commit `6780abf`.
+The answer should mention `8.0.0` and commit `5952b7a`.
 
 > [!TIP]
-> Pin the image tag (`:8.0.0-preview.2`) in your client config. Prereleases never get the `latest` tag.
+> Pin the image tag (`:8.0.0`) in your client config. Prereleases never get the `latest` tag.
 
 ## Tools
 
@@ -118,7 +116,7 @@ docker compose up -d
 ```
 The compose file runs the container read-only with a 512 MB memory and 1 CPU limit.
 > [!NOTE]
-> the image tag `8.0.0-preview.2` exists on Docker Hub only after the first publish from `main` (see
+> the image tag `8.0.0` exists on Docker Hub only after the first publish from `main` (see
 > [CI and publishing](#ci-and-publishing)). Before that, `docker compose up` fails with "not found".
 
 ### 2. Configure nginx
@@ -177,8 +175,7 @@ cd deploy && docker compose pull && docker compose up -d
 3. Before changing your bot, ask the assistant for `get_changes` between the old and new ref to see what to adapt.
 
 > [!TIP]
-> the repo does not tag NuGet releases (there is no `v7.2.0` or `v8.0.0-preview.2`). Match the NuGet publish date to a commit on
-> `master` and pin that commit SHA.
+> Use the release tag to find the commit SHA. For untagged releases, verify the source against the NuGet package.
 
 ## CI and publishing
 

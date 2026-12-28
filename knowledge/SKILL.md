@@ -1,16 +1,16 @@
 ---
 name: telegrambotbase
-description: Build Telegram bots with the TelegramBotBase .NET framework (forms, controls, builder, navigation, state, DI). Written for 8.0.0-preview.2 (development branch).
+description: Build Telegram bots with the TelegramBotBase .NET framework (forms, controls, builder, navigation, state, DI). Written for 8.0.0 (v8.0.0).
 ---
 
-> **Version note:** this guide describes TelegramBotBase **8.0.0-preview.2** (git commit `6780abf8`, `development` branch).
-> It uses the request-dispatcher builder stage that does not exist in 7.x. Source paths in section 24 are checked
+> **Version note:** this guide describes TelegramBotBase **8.0.0** (git commit `5952b7a3`, tag `v8.0.0`).
+> The builder accepts configuration in any order. Source paths in section 24 are checked
 > against the pinned source in CI (`tests/check_guide.py`).
 
 ﻿# SKILL: Building a custom Telegram bot with the TelegramBotBase framework
 
 > Applies to: **TelegramBotBase** (NuGet `TelegramBotBase`, GitHub `MajMcCloud/TelegramBotFramework`).
-> The library targets `netcoreapp3.1 / net7 / net8 / net9 / net10.0` and sits on top of **Telegram.Bot** (v22.10.x in current source).
+> The library targets `net10.0` and sits on top of **Telegram.Bot** (v22.10.x in current source).
 > Companion NuGet packages: `TelegramBotBase.Extensions.Images`, `TelegramBotBase.Extensions.Images.IronSoftware`,
 > `TelegramBotBase.Extensions.ActionManager`, `TelegramBotBase.Extensions.Serializer.Database.MSSQL`,
 > `TelegramBotBase.Extensions.Serializer.Database.PostgreSql`, `TelegramBotBase.Extensions.Serializer.Legacy.NewtonsoftJson`.
@@ -51,7 +51,7 @@ Telegram update
 ```bash
 dotnet new console -n MyBot
 cd MyBot
-dotnet add package TelegramBotBase          # take the latest stable
+dotnet add package TelegramBotBase --version 8.0.0
 ```
 
 `.csproj` minimum:
@@ -59,7 +59,7 @@ dotnet add package TelegramBotBase          # take the latest stable
 ```xml
 <PropertyGroup>
   <OutputType>Exe</OutputType>
-  <TargetFramework>net8.0</TargetFramework>
+  <TargetFramework>net10.0</TargetFramework>
   <ImplicitUsings>enable</ImplicitUsings>
   <Nullable>enable</Nullable>
 </PropertyGroup>
@@ -82,17 +82,14 @@ input and error logging.
 ```csharp
 using MyBot.Forms;
 using TelegramBotBase.Builder;
+using TelegramBotBase.Commands;
 
 var apiKey = Environment.GetEnvironmentVariable("API_KEY")
              ?? throw new Exception("API_KEY is not set");
 
 var bot = BotBaseBuilder
-    .Create()
-    .WithAPIKey(apiKey)
-    .DefaultMessageLoop()
+    .Create(apiKey)
     .WithStartForm<StartForm>()
-    .NoProxy()
-    .UseDefaultRequestDispatcher()
     .CustomCommands(c =>
     {
         c.Start("Starts the bot");
@@ -100,7 +97,6 @@ var bot = BotBaseBuilder
     })
     .UseJSON(Path.Combine(AppContext.BaseDirectory, "states.json"))
     .UseEnglish()
-    .UseSingleThread()
     .Build();
 
 bot.BotCommand += async (s, e) =>
@@ -204,65 +200,57 @@ Next steps: add forms in `Forms/`, controls (§7), DI (§12.3), hosting as a ser
 
 ## 3. Creating the bot — the builder
 
-`BotBaseBuilder.Create()` returns a **staged/fluent builder**; each stage returns the next interface, so the compiler
-enforces the order. The canonical full form:
+`BotBaseBuilder.Create(apiKey)` returns an `IBotBaseBuilder`. Choose a start form or factory before calling `Build()`. Each option can be set in any order. The last call for a setting wins.
 
 ```csharp
 using TelegramBotBase.Builder;
-using TelegramBotBase.Enums;
+using TelegramBotBase.Commands;
 
-var bot = BotBaseBuilder
-    .Create()
-    .WithAPIKey(apiKey)                 // 1  IAPIKeySelectionStage
-    .DefaultMessageLoop()               // 2  IMessageLoopSelectionStage
-    .WithStartForm<StartForm>()         // 3  IStartFormSelectionStage
-    .NoProxy()                          // 4  INetworkingSelectionStage
-    .UseDefaultRequestDispatcher()      // 5  IRequestDispatcherSelectionStage
-    .CustomCommands(a =>                // 6  IBotCommandsStage
+var bot = BotBaseBuilder.Create(apiKey)
+    .WithStartForm<StartForm>()
+    .CustomCommands(a =>
     {
         a.Start("Starts the bot");
         a.Add("help", "Shows help");
     })
-    .NoSerialization()                  // 7  ISessionSerializationStage
-    .UseEnglish()                       // 8  ILanguageSelectionStage
-    .UseSingleThread()                  // 9  IThreadingStage
-    .Build();                           // → BotBase
+    .UseJSON()
+    .WithDefaultSessionLimits()
+    .Build();
 
-await bot.UploadBotCommands();          // only needed when commands change
+await bot.UploadBotCommands();
 await bot.Start();
 ```
 
-### 3.1 QuickStart (all defaults in one call)
+### 3.1 Quick start and migration
 
 ```csharp
-var bot = BotBaseBuilder.Create()
-                        .QuickStart<StartForm>(apiKey)   // optional 2nd arg: throwPendingUpdates
-                        .Build();
+var bot = BotBaseBuilder.Create(apiKey).WithStartForm<StartForm>().Build();
 await bot.Start();
 ```
 
-`QuickStart` = `DefaultMessageLoop` + `UseDefaultRequestDispatcher` + `NoProxy` + `OnlyStart` + `NoSerialization`
-+ `DefaultLanguage` + `UseSingleThread`. Overloads: `QuickStart(string, Type)`, `QuickStart<T>(string)`,
-`QuickStart(string, IFormFactory)`.
+Replace the old `QuickStart<T>(apiKey)` with the chain above. For a factory use `WithFormFactory(factory)`.
+To discard queued updates on startup, add `ConfigureNetworking(n => n.DropPendingUpdates = true)`.
+The defaults are direct networking, the form message loop, `DefaultRequestDispatcher`, only `/start`,
+no persistence, the current language and sequential polling.
 
 ### 3.2 Every builder option
 
-| Stage | Methods |
+| Setting | Methods |
 |---|---|
-| API key | `WithAPIKey(string)` · `QuickStart(...)` |
-| Message loop | `DefaultMessageLoop(IExternalActionManager?)` · `MinimalMessageLoop()` · `FullMessageLoop(IExternalActionManager?)` · `MiddlewareMessageLoop(l => l.UseForms()…)` · `CustomMessageLoop(IMessageLoopFactory)` · `CustomMessageLoop<T>()` |
+| API key | `BotBaseBuilder.Create(apiKey)` |
+| Message loop | `DefaultMessageLoop(IExternalActionManager)` · `MinimalMessageLoop()` · `FullMessageLoop(IExternalActionManager?)` · `MiddlewareMessageLoop(l => l.UseForms()…)` · `CustomMessageLoop(IMessageLoopFactory)` · `CustomMessageLoop<T>()` |
 | Start form | `WithStartForm<T>()` / `WithStartForm(Type)` · `WithServiceProvider<T>(IServiceProvider)` / `WithServiceProvider(Type, IServiceProvider)` · `WithFormFactory(IFormFactory)` |
-| Networking | `NoProxy(throwPendingUpdates=false, timeoutInSeconds=60)` · `WithProxy(url,…)` · `WithHostAndPort(host, port,…)` · `WithHttpClient(HttpClient,…)` · `WithBotClient(TelegramBotClient,…)` |
-| Dispatcher | `UseDefaultRequestDispatcher(RequestDispatcherSettings?)` · `UseFullRequestDispatcher(settings?)` · `UseDirectDispatcher()` · `UseCustomRequestDispatcher(IRequestDispatcher \| Func<MessageClient,IRequestDispatcher>)` |
-| Commands | `NoCommands()` · `OnlyStart()` · `DefaultCommands()` (start/help/settings) · `CustomCommands(a => …)` |
-| Serialization | `NoSerialization()` · `UseJSON(path?, fallbackForm?)` · `UseSimpleJSON(path?, fallbackForm?)` · `UseXML(path?, fallbackForm?)` · `UseSerialization(IStateMachine)` |
-| Language | `DefaultLanguage()` · `UseEnglish/German/Persian/Russian/Ukrainian/Belarusian()` · `Custom(Localization)` |
-| Threading | `UseSingleThread()` · `UseThreadPool()` · `UseThreadPool(workerThreads, ioThreads)` |
+| Networking | `ConfigureNetworking(n => n.UseProxy(address))` · `UseProxy(host, port)`, `UseHttpClient(client)`, `UseBotClient(client)`, `Timeout` and `DropPendingUpdates` on the networking options |
+| Dispatcher | `UseDefaultRequestDispatcher(RequestDispatcherSettings)` · `UseFullRequestDispatcher(settings?)` · `UseDirectDispatcher()` · `UseCustomRequestDispatcher(IRequestDispatcher \| Func<MessageClient,IRequestDispatcher>)` |
+| Commands | `NoCommands()` · `DefaultCommands()` (start/help/settings) · `CustomCommands(a => …)` |
+| Serialization | `UseJSON(path?, fallbackForm?)` · `UseXML(path?, fallbackForm?)` · `UseSerialization(IStateMachine)` |
+| Language | `UseEnglish/German/Persian/Russian/Ukrainian/Belarusian()` · `UseLanguage(Localization)` |
+| Threading | `UseThreadPool()` · `UseThreadPool(workerThreads, ioThreads)` |
+| Updates | `WithWebhook(url, secretToken)` or polling |
+| Sessions | `WithDefaultSessionLimits()` · `WithSessionLimits(limits => limits.MaxSessions = 5000)` |
 
-> **Ordering rule:** threading is the *last* stage — `UseSingleThread`/`UseThreadPool` read
-> `MessageLoopFactory.ConfigureUpdateTypes()` to set `MessageClient.AllowedUpdates`. Custom message loops that
-> subscribe to extra `UpdateType`s (e.g. `InlineQuery`) only work if the loop reports them.
-> If you skip a dispatcher stage, `Build()` silently installs `DefaultRequestDispatcher`.
+By default sessions stay in memory until they end. `WithDefaultSessionLimits()` evicts idle sessions after 30 minutes and caps the cache at 10,000 sessions. The sweeper runs every minute.
+`Build()` uses the message loop’s `ConfigureUpdateTypes()` to set the allowed updates.
 
 ### 3.3 Run loop / lifetime
 
@@ -281,7 +269,7 @@ await bot.Stop();           // stops polling + saves session states
 
 | Situation | Choose |
 |---|---|
-| Normal bot with forms, buttons and controls | `DefaultMessageLoop()` |
+| Normal bot with forms, buttons and controls | Default form loop |
 | Callbacks from messages sent outside a form (notifications, broadcasts) | `DefaultMessageLoop(eam)` + ActionManager (§18) |
 | Very small bot that only reacts to text | `MinimalMessageLoop()` |
 | Needs update types the default loop drops (polls, chat member updates, …) | `FullMessageLoop()` |
@@ -292,7 +280,7 @@ await bot.Stop();           // stops polling + saves session states
 
 | Situation | Choose |
 |---|---|
-| Default, small to medium bots | `UseDefaultRequestDispatcher()` (concurrency cap + 429 retry) |
+| Default, small to medium bots | Default dispatcher (concurrency cap + 429 retry) |
 | Broadcasts, many chats/groups, risk of hitting Telegram limits | `UseFullRequestDispatcher(settings)` (per-chat/per-group/global rate limits) |
 | Tests or your own throttling outside the library | `UseDirectDispatcher()` |
 | Logging/metrics around every API call | `UseCustomRequestDispatcher(...)` wrapping a built-in one |
@@ -301,16 +289,15 @@ await bot.Stop();           // stops polling + saves session states
 
 | Situation | Choose |
 |---|---|
-| Default; forms use shared state; order of messages matters | `UseSingleThread()` |
+| Default; forms use shared state; order of messages matters | Sequential polling by default |
 | Many users at once, slow handlers (I/O, external APIs), thread-safe code | `UseThreadPool()` |
 
 **Serialization (session state)**
 
 | Situation | Choose |
 |---|---|
-| Prototype; losing state on restart is fine | `NoSerialization()` |
-| Single instance, complex form fields (lists, objects) | `UseJSON(path)` |
-| Single instance, only simple fields (string, int, bool) | `UseSimpleJSON(path)` |
+| Prototype; losing state on restart is fine | Omit serialization |
+| Single instance, simple or complex form fields | `UseJSON(path)` |
 | Existing XML tooling | `UseXML(path)` |
 | Several instances / containers / a database already exists | MSSQL or PostgreSql serializer extension |
 | Upgrading from an old version with Newtonsoft state files | `UseNewtonsoftJson(...)` |
@@ -872,6 +859,8 @@ survive restarts — but only for forms with a **parameterless constructor**.
 
 ## 10. Bot commands
 
+Import `TelegramBotBase.Commands` for the command extensions.
+
 ```csharp
 .CustomCommands(a =>
 {
@@ -956,16 +945,22 @@ bot.Sessions.GetUserSessions();     // chatId > 0
 bot.Sessions.GetGroupSessions();    // chatId < 0
 bot.Sessions.GetSession(chatId);
 await bot.Sessions.StartSession(chatId);
-bot.Sessions.EndSession(chatId);
+await bot.Sessions.EndSessionAsync(chatId);
 await bot.SentToAll("Maintenance in 5 minutes.");
 ```
 
+With session limits enabled, `await bot.Sessions.EvictSessions()` runs a manual eviction pass.
+Active updates and forms marked `[KeepAlive]` or returning `false` from `CanEvict` prevent eviction.
+With persistence configured, the next update restores an evicted session. Otherwise it starts with the start form.
+
 ### 12.2 Persisting form state across restarts
 
+Replace `UseSimpleJSON(...)` with `UseJSON(...)` using the same path and fallback form.
+Existing SimpleJSON files retain their format.
+
 ```csharp
-.UseJSON()                                   // states.json in CWD, full type info (generics, objects)
+.UseJSON()                                   // states.json in the current directory
 .UseJSON(@"C:\data\states.json", fallbackForm: typeof(Menu))
-.UseSimpleJSON()                             // basic types only
 .UseXML()
 .UseSerialization(myStateMachine)            // or a DB serializer from the extension packages
 ```
@@ -998,12 +993,9 @@ var services = new ServiceCollection()
 
 var sp = services.BuildServiceProvider();
 
-var bot = BotBaseBuilder.Create()
-    .WithAPIKey(apiKey)
-    .DefaultMessageLoop()
+var bot = BotBaseBuilder.Create(apiKey)
     .WithServiceProvider<StartForm>(sp)     // ← key call
-    .NoProxy().UseDefaultRequestDispatcher().NoCommands()
-    .NoSerialization().DefaultLanguage().UseSingleThread()
+    .NoCommands()
     .Build();
 ```
 
@@ -1075,7 +1067,7 @@ Moderation helpers: `Device.BanUser`, `Device.UnbanUser`, `Device.RestrictUser`,
 
 | Loop | Update types | Notes |
 |---|---|---|
-| `DefaultMessageLoop()` → `FormBaseMessageLoop` | Message, EditedMessage, BusinessMessage, EditedBusinessMessage, CallbackQuery | The right default. Full form event set. |
+| `FormBaseMessageLoop` → `FormBaseMessageLoop` | Message, EditedMessage, BusinessMessage, EditedBusinessMessage, CallbackQuery | The right default. Full form event set. |
 | `MinimalMessageLoop()` | all | Only calls `Load`. Tiny bots. |
 | `FullMessageLoop()` | all | Every update type, every event. |
 | `MiddlewareMessageLoop(l => …)` | you decide | Composable pipeline. |
@@ -1125,13 +1117,11 @@ public class MyLoop : IMessageLoopFactory
 ## 15. Threading and rate limiting
 
 ```csharp
-.UseSingleThread()      // sequential, order preserved — default, safest
 .UseThreadPool()        // concurrent updates; forms must be thread-safe, order not guaranteed
 .UseThreadPool(20, 10)  // worker / IO threads
 ```
 
 ```csharp
-.UseDefaultRequestDispatcher()   // concurrency cap + auto retry on HTTP 429
 .UseFullRequestDispatcher(new RequestDispatcherSettings
 {
     MaxConcurrentRequests = 20, MaxRetryAttempts = 5, RespectRetryAfterHeader = true,
@@ -1145,6 +1135,16 @@ public class MyLoop : IMessageLoopFactory
 
 Custom dispatcher = implement `IRequestDispatcher` (`Dispatch(ds, Func<ITelegramBotClient,Task>, ct)` and the generic
 `<T>` overload) and wrap a built-in one.
+
+When requests compete for a slot, the dispatcher serves `RequestPriority.Critical` first, then `UI`, `Normal` and `Background`. Waiting requests move up one level after each `PriorityAgingInterval` (two seconds by default).
+
+```csharp
+using TelegramBotBase.RequestDispatchers;
+
+// Inside a form
+await Device.Send("Saved!", priority: RequestPriority.UI);
+await Device.Send("Weekly digest", priority: RequestPriority.Background);
+```
 
 **Performance rules:** `async` all the way down; never `.Result`/`.Wait()`/`Thread.Sleep` inside a form; offload CPU
 work with `Task.Run`; with `UseThreadPool` avoid shared mutable state (or lock it).
@@ -1277,7 +1277,7 @@ text.MarkdownV2Escape();       // automatic when parseMode == MarkdownV2 unless 
 
 ## 20. Localizations
 
-`UseEnglish/German/Persian/Russian/Ukrainian/Belarusian/Custom(Localization)` controls the labels of built-in
+`UseEnglish/German/Persian/Russian/Ukrainian/Belarusian/UseLanguage(Localization)` controls the labels of built-in
 controls (ButtonGrid paging/search labels, PromptDialog back button, …).
 
 ```csharp
@@ -1297,7 +1297,7 @@ public class Italian : Localization
         };
     }
 }
-// .Custom(new Italian())   — or set Default.Language directly
+// .UseLanguage(new Italian())   — or set Default.Language directly
 ```
 
 ---
@@ -1331,7 +1331,7 @@ MyBot/
 - [ ] Navigation from a modal dialog avoided (`OpenModal` + `CloseForm`, or navigate from the dialog itself).
 - [ ] Forms that must survive restarts have a parameterless ctor and `[SaveState]` fields (or `fallbackForm` set).
 - [ ] DI forms navigated with `NavigateTo<T>()` from `TelegramBotBase.DependencyInjection`.
-- [ ] `UseThreadPool` only if handlers are thread-safe; otherwise `UseSingleThread`.
+- [ ] `UseThreadPool` only if handlers are thread-safe; otherwise keep sequential polling.
 - [ ] `bot.Exception` and `bot.UnhandledCall` handlers wired for observability.
 - [ ] Logging wired to a middleware step / custom message loop — `bot.Message` and `ESettings.LogAllMessages` are dead, see §11.
 
@@ -1349,7 +1349,7 @@ MyBot/
 | `MessageTooLongException` | > 4096 chars. Split into multiple messages. |
 | State not restored after restart | Form lacks `[SaveState]` fields / parameterless ctor / `[IgnoreState]` present / no state machine configured. |
 | `InvalidServiceProviderConfiguration` | DI can't construct the form — register the missing service; use `WithServiceProvider<T>` and `NavigateTo<T>()`. |
-| Update never reaches my loop | The loop's `ConfigureUpdateTypes()` doesn't include that `UpdateType` (threading stage copies it into `AllowedUpdates`). |
+| Update never reaches my loop | The loop's `ConfigureUpdateTypes()` doesn't include that `UpdateType` (Build copies it into `AllowedUpdates`). |
 | `FormBase` not found | It's in namespace `TelegramBotBase.Form` (the README's `TelegramBotBase.Base` note is outdated). Controls live in `TelegramBotBase.Controls.Inline` / `.Hybrid`. |
 | Navigation chain stops | Max 10 chained navigations per update (`ESettings.NavigationMaximum`). |
 | `bot.Message` / `Device.MessageReceived` never fires | Both are declared but never raised by the library. Use a middleware step or custom message loop for inbound logging (§11). |
@@ -1360,8 +1360,8 @@ MyBot/
 
 | Need | File |
 |---|---|
-| Builder API | `TelegramBotBase/Builder/BotBaseBuilder.cs` (+ `Builder/Interfaces/*`) |
-| Bot root, events, settings | `TelegramBotBase/BotBase.cs`, `SessionManager.cs` |
+| Builder API | `TelegramBotBase/Builder/BotBaseBuilder.cs` (+ `Builder/IBotBaseBuilder.cs`) |
+| Bot root, events, settings | `TelegramBotBase/BotBase.cs`, `SessionManagement/SessionManager.cs` |
 | Form lifecycle | `TelegramBotBase/Base/FormBase.cs`, `Form/AutoCleanForm.cs` |
 | Message loop default | `TelegramBotBase/MessageLoops/FormBaseMessageLoop.cs`, `MinimalMessageLoop.cs`, `FullMessageLoop.cs`, `MiddlewareBaseMessageLoop.cs`, `Extensions/MiddlewareBaseMessageLoopExtensions.cs` |
 | Chat/session API | `TelegramBotBase/Sessions/DeviceSession.cs`, `Interfaces/IDeviceSession.cs`, `Interfaces/IDeviceSessionMethods.cs` |
@@ -1371,7 +1371,7 @@ MyBot/
 | Dialogs | `Form/ModalDialog.cs`, `PromptDialog.cs`, `ConfirmDialog.cs`, `AlertDialog.cs`, `ArrayPromptDialog.cs` |
 | Navigation | `Form/Navigation/NavigationController.cs`, `DependencyInjection/Extensions.cs` |
 | DI | `Factories/ServiceProviderFormFactory.cs`, `DependencyInjection/FormDiEscort.cs` |
-| State | `States/JSONStateMachine.cs`, `SimpleJSONStateMachine.cs`, `XMLStateMachine.cs`, `Attributes/*` |
+| State | `States/JSONStateMachine.cs`, `XMLStateMachine.cs`, `Attributes/*` |
 | Dispatchers | `TelegramBotBase/RequestDispatchers/*` |
 | Groups | `Form/SplitterForm.cs`, `Form/GroupForm.cs` |
 | Limits | `TelegramBotBase/Constants/Telegram.cs` |
