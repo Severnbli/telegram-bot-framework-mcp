@@ -48,6 +48,8 @@ bot.BotCommand += async (s, en) =>
 `/cmd@MyBot` — the framework strips the `@…` (`message.IsBotGroupCommand` tells you it happened).
 Telegram must supply a bot-command entity at offset zero. `message.Command` is an alias for the full `MessageText`. Use `message.BotCommand` for the parsed command. The default loop raises `BotCommand` for registered commands on the first pass only.
 
+For `hello /start`, the form receives ordinary text. For `/start /help`, only `/start` is dispatched and `/help` is a parameter. A command in a caption or callback payload does not trigger `BotCommand`.
+
 Inspection: `bot.IsKnownBotCommand("/x")`, `bot.GetBotCommands()`, `bot.GetAllBotCommands()`.
 
 ---

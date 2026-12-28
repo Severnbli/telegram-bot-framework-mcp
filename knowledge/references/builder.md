@@ -23,7 +23,7 @@ await bot.UploadBotCommands();
 await bot.Start();
 ```
 
-### 3.1 Quick start and migration
+### 3.1 Quick start and migration to 8.0
 
 ```csharp
 var bot = BotBaseBuilder.Create(apiKey).WithStartForm<StartForm>().Build();
@@ -34,6 +34,23 @@ Replace the old `QuickStart<T>(apiKey)` with the chain above. For a factory use 
 To discard queued updates on startup, add `ConfigureNetworking(n => n.DropPendingUpdates = true)`.
 The defaults are direct networking, the form message loop, `DefaultRequestDispatcher`, only `/start`,
 no persistence, the current language and sequential polling.
+
+For a 7.x or preview bot, target `net10.0` and update the framework and its extension packages together. TelegramBotBase 8.0.0 uses Telegram.Bot 22.10.5.2 with Bot API 10.5 support.
+
+| Older API | 8.0 replacement |
+|---|---|
+| `Create().WithAPIKey(key)` | `BotBaseBuilder.Create(key)` |
+| Stage interfaces in custom extensions | Accept `this IBotBaseBuilder builder` and return `IBotBaseBuilder` |
+| `DefaultMessageLoop()`, `NoProxy()`, `OnlyStart()`, `NoSerialization()`, `DefaultLanguage()`, `UseSingleThread()` | Omit these calls to use the defaults |
+| `WithProxy(...)`, `WithHttpClient(...)`, `WithBotClient(...)` | `ConfigureNetworking(n => n.UseProxy(...))`, `n.UseHttpClient(...)` or `n.UseBotClient(...)` |
+| `UseDefaultRequestDispatcher()` | Omit it or pass a `RequestDispatcherSettings` instance |
+| `ESettings.MaxNumberOfRetries`, `DeviceSession.MaxNumberOfRetries` | `UseDefaultRequestDispatcher(new RequestDispatcherSettings { MaxRetryAttempts = 5 })` |
+| `Device.Api(...)`, `Device.KickUser(id)` | `Device.Dispatch(...)` with `TelegramBotBase.Sessions`, `Device.BanUser(id)` |
+| `Sessions.EndSession(id)` | `await bot.Sessions.EndSessionAsync(id)` |
+| `UseSimpleJSON(...)`, `SimpleJsonStateMachine` | `UseJSON(...)`, `JsonStateMachine` |
+| `Custom(localization)` | `UseLanguage(localization)` |
+
+Language selection takes effect at `Build()`. Null arguments fail immediately. A second successful build requires a new builder.
 
 ### 3.2 Every builder option
 

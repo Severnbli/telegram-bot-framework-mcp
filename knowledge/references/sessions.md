@@ -50,6 +50,11 @@ DB-backed options: `TelegramBotBase.Extensions.Serializer.Database.MSSQL` (`.Use
 `.PostgreSql` (`.UsePostgreSqlDatabase(...)`);
 legacy Newtonsoft: `TelegramBotBase.Extensions.Serializer.Legacy.NewtonsoftJson` (`.UseNewtonsoftJson(...)`).
 
+For PostgreSQL, import `TelegramBotBase.Extensions.Serializer.Database.PostgreSql` and call
+`UsePostgreSqlDatabase(connectionString)`. For SQL Server, import `TelegramBotBase.Extensions.Serializer.Database.MSSQL`
+and call `UseSqlDatabase(connectionString)`. Both accept an optional `fallbackForm` and `tablePrefix` (default `tgb_`).
+With session limits enabled, apply the package's database setup script and check the `deviceId` index on existing tables.
+
 > Forms resolved via DI (constructor injection) cannot be re-created by the state machine — it needs a
 > parameterless constructor. Provide a `fallbackForm` for those.
 

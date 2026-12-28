@@ -26,6 +26,7 @@ check("CallbackDataTooLongException" in s.get_gotchas("CallbackDataTooLongExcept
 check("ConfirmAction" in s.get_gotchas("button keeps spinning"), "gotcha by paraphrase")
 check("RequestDispatcher" in top("dispatcher"), "single keyword still works")
 check("3.5" in top("webhook secret"), "webhook setup is discoverable")
+check("3.1" in top("MaxNumberOfRetries"), "removed retry setting leads to migration guide")
 check("EndSessionAsync" in s.get_guide_section("12.1"), "session reference by number")
 check("deleteOnStop" in s.get_gotchas("polling fails after webhook"), "webhook troubleshooting")
 check("## 24." in s.guide_resource(), "full resource includes source index")
