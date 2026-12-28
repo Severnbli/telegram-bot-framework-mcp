@@ -83,6 +83,10 @@ The server also sends usage instructions to the client, so assistants start with
 
 **Resources:** `tgbotbase://readme` (the framework README) and `tgbotbase://guide` (the full guide).
 
+The [skill index](knowledge/SKILL.md) links to topic files in [knowledge/references](knowledge/references).
+The server reads those files in index order for search, section lookup and the full guide resource.
+For a custom guide, `TGBOTBASE_GUIDE` can also point to a standalone Markdown file.
+
 > [!NOTE]
 > The symbol index is built with regular expressions, not a C# compiler. It is good for finding types and
 > comparing public APIs, but can miss unusual declarations, and `get_changes` may list a few false positives (for example

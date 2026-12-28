@@ -16,6 +16,8 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
+from .guide import load_guide
+
 REPO_DIR = Path(os.environ.get("TGBOTBASE_DIR", "/data/repo"))
 GUIDE_PATH = Path(os.environ.get("TGBOTBASE_GUIDE", "/data/knowledge/SKILL.md"))
 NUGET_VERSION = os.environ.get("TGBOTBASE_NUGET_VERSION", "unknown")
@@ -296,7 +298,7 @@ def _guide_sections() -> tuple[tuple[str, str], ...]:
     if not GUIDE_PATH.is_file():
         return ()
     secs, fence, cur = [], False, None
-    for line in GUIDE_PATH.read_text("utf-8").splitlines():
+    for line in guide_resource().splitlines():
         if line.startswith("```"):
             fence = not fence
         m = None if fence else re.match(r"^#{2,3}\s+(.*)", line)
@@ -422,7 +424,9 @@ def search_guide(query: str, max_results: int = 5) -> str:
         return f"No matches for {query!r}. Try fewer or different words, or list_guide_sections."
     out = []
     for _, t, b in ranked:
-        out.append(f"## {t}  (get_guide_section {t.split()[0].rstrip('.')!r})")
+        key = re.match(r"^(\d+(?:\.\d+)?)\b", t)
+        section = key.group(1) if key else t
+        out.append(f"## {t}  (get_guide_section {section!r})")
         out += [f"   {x}" for x in _snippets(b, toks)]
     return "\n".join(out)
 
@@ -483,7 +487,7 @@ def ask(question: str) -> str:
 @mcp.resource("tgbotbase://guide")
 def guide_resource() -> str:
     """Curated how-to guide."""
-    return GUIDE_PATH.read_text("utf-8") if GUIDE_PATH.is_file() else ""
+    return load_guide(GUIDE_PATH) if GUIDE_PATH.is_file() else ""
 
 
 @mcp.resource("tgbotbase://readme")
