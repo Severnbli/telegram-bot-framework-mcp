@@ -10,7 +10,7 @@ description: Build Telegram bots with the TelegramBotBase .NET framework (forms,
 ﻿# SKILL: Building a custom Telegram bot with the TelegramBotBase framework
 
 > Applies to: **TelegramBotBase** (NuGet `TelegramBotBase`, GitHub `MajMcCloud/TelegramBotFramework`).
-> The library targets `net10.0` and sits on top of **Telegram.Bot** (v22.10.x in current source).
+> The library targets `net10.0` and sits on top of **Telegram.Bot** (v22.10.5.2).
 > Companion NuGet packages: `TelegramBotBase.Extensions.Images`, `TelegramBotBase.Extensions.Images.IronSoftware`,
 > `TelegramBotBase.Extensions.ActionManager`, `TelegramBotBase.Extensions.Serializer.Database.MSSQL`,
 > `TelegramBotBase.Extensions.Serializer.Database.PostgreSql`, `TelegramBotBase.Extensions.Serializer.Legacy.NewtonsoftJson`.
@@ -27,21 +27,23 @@ description: Build Telegram bots with the TelegramBotBase .NET framework (forms,
 | **Control** | `ControlBase` (and subclasses) | Reusable, stateful UI component attached to a form (`ButtonGrid`, `Label`, `TreeView`, `CalendarPicker`, …). |
 
 **"Context sensitive"** means: the bot keeps a per-chat conversation state (which form is active, plus form fields),
-and every incoming update is routed to that active form. Navigation between forms is explicit and synchronous.
+and every incoming update is routed to that active form. Navigation between forms is explicit and asynchronous.
 
 Message flow per update:
 
 ```
 Telegram update
-  → MessageClient (long polling)
-  → RequestDispatcher (rate limit / retry)
+  → MessageClient (polling or HandleUpdateAsync for webhooks)
   → BotBase.Client_MessageLoop
-      → get-or-create IDeviceSession
+      → acquire or restore IDeviceSession
       → loop (max ESettings.NavigationMaximum = 10):
             MessageLoopFactory.MessageLoop(bot, session, UpdateResult, MessageResult)
               → FormBaseMessageLoop: bot commands → PreLoad → LoadControls → Load → SentData
                                       → Edited → ActionControls → Action → RenderControls → Render
             repeat while session.FormSwitched
+      → release the session
+
+Outgoing API requests → RequestDispatcher → Telegram.Bot
 ```
 
 ---
@@ -252,6 +254,8 @@ no persistence, the current language and sequential polling.
 By default sessions stay in memory until they end. `WithDefaultSessionLimits()` evicts idle sessions after 30 minutes and caps the cache at 10,000 sessions. The sweeper runs every minute.
 `Build()` uses the message loop’s `ConfigureUpdateTypes()` to set the allowed updates.
 
+Use a fresh builder for each bot. `Create` rejects a blank token. `Build()` validates the configuration and reports problems together in `BotBaseBuilderException.Errors`. Check the start form, networking, session limits and receiving mode.
+
 ### 3.3 Run loop / lifetime
 
 ```csharp
@@ -323,6 +327,51 @@ await bot.Stop();           // stops polling + saves session states
 | Anything else | `FormBase` |
 
 ---
+
+### 3.5 Webhooks with ASP.NET Core
+
+Use an HTTPS endpoint reachable by Telegram. `Start()` registers it using the configured allowed updates and `DropPendingUpdates`. The app hosts the HTTP route. This minimal handler waits for processing before returning success.
+
+```csharp
+using System.Text.Json;
+using Telegram.Bot;
+using Telegram.Bot.Types;
+using TelegramBotBase.Builder;
+
+var bot = BotBaseBuilder.Create(apiKey)
+    .WithStartForm<StartForm>()
+    .WithWebhook(publicWebhookUrl, webhookSecret, deleteOnStop: true)
+    .Build();
+
+app.MapPost("/bot/webhook", async (HttpRequest request) =>
+{
+    if (!request.Headers.TryGetValue("X-Telegram-Bot-Api-Secret-Token", out var secret)
+        || secret.Count != 1 || !bot.IsValidWebhookSecret(secret[0]))
+        return Results.Unauthorized();
+    if (!request.HasJsonContentType())
+        return Results.StatusCode(415);
+
+    Update? update;
+    try
+    {
+        update = await JsonSerializer.DeserializeAsync<Update>(
+            request.Body, JsonBotAPI.Options, request.HttpContext.RequestAborted);
+    }
+    catch (JsonException)
+    {
+        return Results.BadRequest();
+    }
+    if (update is not { Id: > 0 }) return Results.BadRequest();
+    await bot.HandleUpdateAsync(update, request.HttpContext.RequestAborted);
+    return Results.Ok();
+});
+```
+
+Start the bot once during host startup and await `Stop()` on shutdown. Webhook delivery serializes updates per device. Other devices can run concurrently. Choose either `WithWebhook` or `UseThreadPool`. The secret accepts 1–256 ASCII letters, digits, underscores or hyphens. Optional `maxConnections` accepts 1–100. A `certificateFactory` supplies a fresh certificate stream per registration.
+
+The default `deleteOnStop: false` keeps the registration. Before switching to polling, delete the existing webhook or stop gracefully with `deleteOnStop: true`.
+
+For a queued handler, see `Examples/BotAndWebApplication/BotStuff/TelegramWebhook.cs`. It returns 200 after enqueueing, 503 when full or shutting down, and drains accepted updates on shutdown. A crash can lose acknowledged updates in the in-memory queue.
 
 ## 4. Forms — the heart of the framework
 
@@ -404,7 +453,7 @@ It tracks sent (and optionally received) message ids in a `[SaveState] public Li
 `AddMessage(int|Message)` / `LeaveMessage(int)`.
 
 > **Caveat:** received messages are tracked via `Device.MessageReceived`, which the library never raises (§11). So
-> `DeleteSide = Both` / `UserOnly` only ever deletes what the bot sent. Add `AddMessage(message.MessageId)` in `Load`
+> `Both` tracks bot messages and `UserOnly` tracks neither side automatically. Add `AddMessage(message.MessageId)` in `Load`
 > if you really want the user's message cleaned up too.
 
 ### 4.4 Multi-step input in one form (the canonical wizard)
@@ -508,16 +557,17 @@ Useful properties: `DeviceId`, `ChatTitle`, `GetChatTitle()`, `LastMessage`, `La
 Escape hatches to raw Telegram.Bot:
 
 ```csharp
-var me = await Device.Api(c => c.GetMe());
-await Device.Dispatch(c => c.SendChatAction(device.DeviceId, ChatAction.Typing));
-var ok = Device.Raw(c => c.SomeSyncCall());
-// And: FormBase.API  →  API.GetMe()  (bypasses the dispatcher, use sparingly)
+using Telegram.Bot;
+using TelegramBotBase;
+using TelegramBotBase.Sessions;
+
+// Inside a form
+var me = await Device.Dispatch(c => c.GetMe());
+await Device.Dispatch(c => c.SendChatAction(Device.DeviceId, ChatAction.Typing));
+await Device.SendChatAction(ChatAction.Typing);
 ```
 
-> **Source generator tip:** `TelegramBotBase.SourceGenerators` is shipped as an analyzer with the package. It emits
-> `TelegramBotBase.DeviceExtensions` — extension methods on `IDeviceSession` for *every* Telegram.Bot client method
-> that takes a `chatId`, auto-filling it with `device.DeviceId`. So you can write
-> `await Device.SendChatAction(ChatAction.Typing)`, `await Device.GetChatMember(...)`, etc.
+The package analyzer generates extensions in `TelegramBotBase`. Eligible chat methods use `Device.DeviceId` for `chatId`, and eligible user methods use it for `userId`. Bot-wide methods extend `IRequestDispatcher`, for example `await Device.Dispatcher.GetMe()`. For a different user, supply the target explicitly through `Device.Dispatch`. Polling, downloads and bot lifecycle calls are excluded. `Device.Raw(...)` and `FormBase.API` access the client directly and bypass dispatcher limits and retries.
 
 **Limits enforced by the library** (`TelegramBotBase.Constants.Telegram`): message text `4096`
 (→ `MessageTooLongException`), callback data `64` bytes (→ `CallbackDataTooLongException`),
@@ -560,7 +610,7 @@ public override async Task Action(MessageResult message)
         return;
     }
 
-    message.Handled = true;                        // stop further handling / Render
+    message.Handled = true;                        // stop further action handlers
     switch (call.Value) { /* … */ }
 }
 ```
@@ -572,7 +622,7 @@ Two button-value styles:
   `CallbackData` has an implicit `string` conversion, so `new ButtonBase("x", CallbackData.Create("m","v"))` works.
 
 > **Always** call `message.ConfirmAction()` for callback queries, otherwise the user's client shows a spinning
-> clock forever. Set `message.Handled = true` once you consumed an action so `Render` doesn't re-draw.
+> clock forever. Set `message.Handled = true` after consuming the action. The default loop still calls `Render` when the form stays active. Guard duplicate sends there or edit the existing message.
 
 ### 6.3 Inline vs Reply keyboards
 
@@ -817,8 +867,8 @@ Study `Examples/ModalDialogNavigation` (Version1–Version4) — it demonstrates
 ### 9.1 Cross navigation (default)
 
 ```csharp
-await NavigateTo(new DetailsForm(id));                 // ctor args are passed to Init via InitEventArgs
-await NavigateTo(form, arg1, arg2);
+await NavigateTo(new DetailsForm(id));                 // constructor receives id
+await NavigateTo(form, arg1, arg2);                   // extra arguments go to Init
 ```
 
 `NavigateTo` sets `session.FormSwitched = true`, closes the current form (controls `Hidden(true)` → `Cleanup()` →
@@ -873,7 +923,7 @@ Import `TelegramBotBase.Commands` for the command extensions.
 })
 ```
 
-Then push them to BotFather **once** (or whenever they change):
+Upload the command list to Telegram when it changes:
 
 ```csharp
 await bot.UploadBotCommands();
@@ -903,6 +953,8 @@ bot.BotCommand += async (s, en) =>
 (the usual handler navigates back to the start form). Commands with parameters
 (`/params 1 2 3`) are exposed via `en.Parameters` and `message.BotCommandParameters`. In groups Telegram may send
 `/cmd@MyBot` — the framework strips the `@…` (`message.IsBotGroupCommand` tells you it happened).
+Telegram must supply a bot-command entity at offset zero. `message.Command` is an alias for the full `MessageText`. Use `message.BotCommand` for the parsed command. The default loop raises `BotCommand` for registered commands on the first pass only.
+
 Inspection: `bot.IsKnownBotCommand("/x")`, `bot.GetBotCommands()`, `bot.GetAllBotCommands()`.
 
 ---
@@ -910,6 +962,7 @@ Inspection: `bot.IsKnownBotCommand("/x")`, `bot.GetBotCommands()`, `bot.GetAllBo
 ## 11. Global bot events and settings
 
 ```csharp
+bot.SessionEnds      += (s, e) => { /* e.DeviceId, e.Device, e.Reason */ };
 bot.SessionBegins    += (s, e) => { /* e.DeviceId, e.Device */ };
 bot.BotCommand       += async (s, en) => { /* en.Command, en.Parameters, en.Handled */ };
 bot.UnhandledCall    += (s, e) => { /* e.RawData (callback value), e.Command, e.DeviceId, e.MessageId */ };
@@ -921,11 +974,11 @@ bot.SetSetting(ESettings.SaveSessionsOnConsoleExit, true); // default false
 bot.SetSetting(ESettings.HandleRelationChanges, true);     // default true
 ```
 
-> **Dead settings:** `ESettings.LogAllMessages` and `ESettings.SkipAllMessages` are only *written* to
+> **Unused settings:** `ESettings.LogAllMessages` and `ESettings.SkipAllMessages` are only *written* to
 > `SystemSettings` in the `BotBase` ctor — nothing in the library ever reads them, so they currently have no effect.
-> (`ESettings.MaxNumberOfRetries` is `[Obsolete]` — use `RequestDispatcherSettings`.)
+> Configure retries via `RequestDispatcherSettings.MaxRetryAttempts`.
 
-> **Dead events:** `bot.Message` (`MessageIncomeEventArgs`) is declared and `OnMessage(...)` exists, but the library
+> **Unused events:** `bot.Message` (`MessageIncomeEventArgs`) is declared and `OnMessage(...)` exists, but the library
 > never raises it — so it fires **zero** times, and `bot.SetSetting(ESettings.LogAllMessages, true)` does not make it
 > fire. Same for `Device.MessageReceived`. Log incoming updates in a middleware step (§14) or a custom
 > `IMessageLoopFactory` instead; `Device.MessageSent` and `Device.MessageDeleted` *do* fire.
@@ -948,6 +1001,8 @@ await bot.Sessions.StartSession(chatId);
 await bot.Sessions.EndSessionAsync(chatId);
 await bot.SentToAll("Maintenance in 5 minutes.");
 ```
+
+`SessionEnds` exposes `ESessionEndReason`. `Manual` closes the active form and discards saved state. `Idle` and `Capacity` dispose forms without `Closed` and preserve state when configured. Restoring an evicted session continues it without a new `SessionBegins` event.
 
 With session limits enabled, `await bot.Sessions.EvictSessions()` runs a manual eviction pass.
 Active updates and forms marked `[KeepAlive]` or returning `false` from `CanEvict` prevent eviction.
@@ -977,6 +1032,8 @@ public class VolatileForm : FormBase { }
 Or take full control with `IStateForm` (`LoadState(LoadStateEventArgs)` / `SaveState(SaveStateEventArgs)` —
 `e.Get/GetInt/GetObject`, `e.Set(...)`).
 `IStateMachine` = `SaveFormStates(SaveStatesEventArgs)` + `LoadFormStates()` for custom stores.
+With session limits, `IDeviceStateMachine` loads a device on its first update, saves individual evictions and removes state on manual termination. Implement `LoadFormState(deviceId)`, `SaveFormState(state)` and `RemoveFormState(deviceId)` alongside the bulk methods. The database serializers support this mode. Without limits the framework uses bulk loading and saving.
+
 DB-backed options: `TelegramBotBase.Extensions.Serializer.Database.MSSQL` (`.UseSqlDatabase(...)`) /
 `.PostgreSql` (`.UsePostgreSqlDatabase(...)`);
 legacy Newtonsoft: `TelegramBotBase.Extensions.Serializer.Legacy.NewtonsoftJson` (`.UseNewtonsoftJson(...)`).
@@ -1058,8 +1115,8 @@ public class GroupManageForm : GroupForm
 ```
 
 Moderation helpers: `Device.BanUser`, `Device.UnbanUser`, `Device.RestrictUser`, `Device.ChangeChatPermissions`,
-`Device.GetChatUser`. `bot.BotRelationChanged` fires when a user blocks/unblocks the bot or the bot is added to a chat
-(gated by `ESettings.HandleRelationChanges`).
+`Device.GetChatUser`. `bot.BotRelationChanged` handles `MyChatMember` updates when a user blocks/unblocks the bot or the bot is added to a chat
+when `ESettings.HandleRelationChanges` is enabled. Subscribe via `FullMessageLoop()` or a custom loop that includes `UpdateType.MyChatMember`.
 
 ---
 
@@ -1067,9 +1124,9 @@ Moderation helpers: `Device.BanUser`, `Device.UnbanUser`, `Device.RestrictUser`,
 
 | Loop | Update types | Notes |
 |---|---|---|
-| `FormBaseMessageLoop` → `FormBaseMessageLoop` | Message, EditedMessage, BusinessMessage, EditedBusinessMessage, CallbackQuery | The right default. Full form event set. |
-| `MinimalMessageLoop()` | all | Only calls `Load`. Tiny bots. |
-| `FullMessageLoop()` | all | Every update type, every event. |
+| `FormBaseMessageLoop` | Message, EditedMessage, BusinessMessage, EditedBusinessMessage, CallbackQuery | The right default. Full form event set. |
+| `MinimalMessageLoop()` | all | Only calls `Load`. Handle commands yourself. |
+| `FullMessageLoop()` | all | Same form pipeline as the default loop with all update types enabled. |
 | `MiddlewareMessageLoop(l => …)` | you decide | Composable pipeline. |
 | `CustomMessageLoop(impl)` | you decide | Implement `IMessageLoopFactory`. |
 
@@ -1133,8 +1190,9 @@ public class MyLoop : IMessageLoopFactory
 .UseCustomRequestDispatcher(c => new LoggingRequestDispatcher(new FullRequestDispatcher(new(), c)));
 ```
 
-Custom dispatcher = implement `IRequestDispatcher` (`Dispatch(ds, Func<ITelegramBotClient,Task>, ct)` and the generic
-`<T>` overload) and wrap a built-in one.
+A custom `IRequestDispatcher` implements four overloads. Provide `Dispatch` and `Dispatch<T>` for device-scoped and bot-wide calls. Forward the cancellation token and `RequestPriority` to the wrapped dispatcher.
+
+The default dispatcher limits concurrency to 30 and retries HTTP 429 up to three times. The full dispatcher also applies per-second limits of 30 globally, five per chat and one per group, plus 20 per minute per group. `GlobalPauseOn429` defaults to false. Direct dispatch skips queueing and retries.
 
 When requests compete for a slot, the dispatcher serves `RequestPriority.Critical` first, then `UI`, `Normal` and `Background`. Waiting requests move up one level after each `PriorityAgingInterval` (two seconds by default).
 
@@ -1154,7 +1212,7 @@ work with `Task.Run`; with `UseThreadPool` avoid shared mutable state (or lock i
 ## 16. Pushing updates without user interaction
 
 ```csharp
-var timer = new Timer(5000);
+var timer = new System.Timers.Timer(5000);
 timer.Elapsed += async (s, e) =>
 {
     foreach (var kv in bot.Sessions.SessionList)
@@ -1163,10 +1221,11 @@ timer.Elapsed += async (s, e) =>
         await bot.InvokeMessageLoop(kv.Key);            // re-runs the full loop for that chat
     }
 };
+timer.Start();
 ```
 
 `bot.InvokeMessageLoop(deviceId)` or `bot.InvokeMessageLoop(deviceId, customMessageResult)`.
-Inside the form, `Render` runs again — edit your tracked message instead of sending a new one.
+An evicted session can be restored first. A missing session is skipped. With the default loop, edit the tracked message in `Render` to avoid duplicate sends.
 (See `Examples/AsyncFormUpdates`.)
 
 ---
@@ -1341,8 +1400,13 @@ MyBot/
 
 | Symptom | Cause & fix |
 |---|---|
+| `BotBaseBuilderException` | Read `Errors` for all configuration failures. Supply a start form or factory and choose one receiving mode. |
+| Webhook returns 401 | Match the configured secret against exactly one `X-Telegram-Bot-Api-Secret-Token` header before parsing the body. |
+| Polling fails after webhook | Delete the registered webhook before polling. Set `deleteOnStop: true` for planned switches. |
+| Session disappears after idle timeout | Check `SessionEnds` and its reason. Configure persistence for restoration or use `[KeepAlive]` for a form that must stay resident. |
+| `QuickStart` or `WithAPIKey` missing | Use `BotBaseBuilder.Create(apiKey).WithStartForm<StartForm>().Build()` on .NET 10. |
 | Button spins forever | Missing `await message.ConfirmAction()`. |
-| Menu re-renders after a click | You didn't set `message.Handled = true`, so `Render` ran. |
+| Menu re-renders after a click | The default loop renders the active form even for a handled callback. Edit the existing message or guard `Render` with `if (message.IsAction && message.Handled) return;`. |
 | `InvalidOperationException: Cannot navigate … from a modal dialog` | `NavigateTo` called inside a `ModalDialog`. Use `CloseForm()` first, or navigate from the parent. |
 | Reply-keyboard button does nothing in `Action` | Reply keyboards send *text* — handle in `Load` via `message.Command`. |
 | `CallbackDataTooLongException` | Serialized `CallbackData` > 64 bytes. Shorten `Method`/`Value`, store the payload server-side and pass an id. |
@@ -1361,6 +1425,9 @@ MyBot/
 | Need | File |
 |---|---|
 | Builder API | `TelegramBotBase/Builder/BotBaseBuilder.cs` (+ `Builder/IBotBaseBuilder.cs`) |
+| Webhooks | `TelegramBotBase/Base/WebhookReceiver.cs`, `Examples/BotAndWebApplication/BotStuff/TelegramWebhook.cs` |
+| Session limits | `Sessions/SessionLimits.cs`, `SessionManagement/SessionEviction.cs`, `SessionManagement/SessionStates.cs`, `Interfaces/IDeviceStateMachine.cs` |
+| Generated API | `TelegramBotBase.SourceGenerators/TelegramDeviceExtensionGenerator.cs`, `Sessions/Extensions.cs` |
 | Bot root, events, settings | `TelegramBotBase/BotBase.cs`, `SessionManagement/SessionManager.cs` |
 | Form lifecycle | `TelegramBotBase/Base/FormBase.cs`, `Form/AutoCleanForm.cs` |
 | Message loop default | `TelegramBotBase/MessageLoops/FormBaseMessageLoop.cs`, `MinimalMessageLoop.cs`, `FullMessageLoop.cs`, `MiddlewareBaseMessageLoop.cs`, `Extensions/MiddlewareBaseMessageLoopExtensions.cs` |
