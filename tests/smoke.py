@@ -18,6 +18,14 @@ def check(cond: bool, msg: str) -> None:
 
 v = s.framework_version()
 check("commit:" in v and (EXPECTED_VERSION is None or EXPECTED_VERSION in v), f"framework_version -> {v.splitlines()[0]}")
+if EXPECTED_VERSION == "8.0.0":
+    check("target frameworks: net10.0" in v and "Telegram.Bot 22.10.5.2" in v, "8.0 package metadata")
+    builder = s.get_symbol("IBotBaseBuilder")
+    check("namespace: TelegramBotBase.Builder" in builder and "bool deleteOnStop = false" in builder,
+          "webhook interface and multiline signature")
+    dispatcher = s.get_symbol("IRequestDispatcher")
+    check(dispatcher.count("RequestPriority priority = RequestPriority.Normal") == 4, "dispatcher overloads")
+    check("Background = 3" in s.get_symbol("RequestPriority"), "priority enum members")
 check("FormBase" in s.list_symbols("FormBase"), "list_symbols finds FormBase")
 check("class FormBase" in s.get_symbol("FormBase") or "FormBase" in s.get_symbol("FormBase"), "get_symbol FormBase")
 check("FormBase" in s.find_subclasses("FormBase") or s.find_subclasses("FormBase") != "None found.", "find_subclasses(FormBase)")

@@ -2,9 +2,9 @@ FROM python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Pinned framework source: NuGet 8.0.0-preview.2 (published 2026-10-06) == `development` commit 6780abf.
-ARG TGBOTBASE_REF=6780abf8966438a1ff01bc134e640b9a2c538bf4
-ARG TGBOTBASE_NUGET_VERSION=8.0.0-preview.2
+# TelegramBotBase 8.0.0 (upstream tag v8.0.0)
+ARG TGBOTBASE_REF=5952b7a3955c814ebb63557d0c181288e66464d9
+ARG TGBOTBASE_NUGET_VERSION=8.0.0
 RUN git clone https://github.com/MajMcCloud/TelegramBotFramework /data/repo \
     && git -C /data/repo checkout --detach ${TGBOTBASE_REF}
 
