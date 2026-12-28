@@ -31,7 +31,9 @@ source code**, not from memory. It ships as a Docker image with the framework so
 
 ## Quick start
 
-Pick one way to connect. Both give the assistant the same tools.
+Choose one connection method for your client. Both give the assistant the same tools.
+
+### Claude Code
 
 | Option | Best for | Command |
 |---|---|---|
@@ -46,17 +48,32 @@ Pick one way to connect. Both give the assistant the same tools.
 > If the server owner enabled a token, add `--header "Authorization: Bearer <token>"`.
 > For reliability, run the local image or [host your own](#hosting-on-a-vps).
 
-<details>
-<summary><b>Other MCP clients (JSON config)</b></summary>
+### Codex
 
-Use the URL above (plus the `Authorization` header if a token is enabled), or this stdio config:
+For the [Codex CLI](https://developers.openai.com/codex/mcp), run one of these commands:
+
+```bash
+# Hosted (HTTP)
+codex mcp add tgbotbase --url https://tbf-mcp.severnbli.dev/mcp
+
+# Local (stdio)
+codex mcp add tgbotbase -- docker run -i --rm severnbli/telegram-bot-framework-mcp:8.0.0
+```
+
+Run `codex mcp list` to check the configuration. If your HTTP server requires a token, add
+`--bearer-token-env-var TGBOTBASE_TOKEN` to the hosted command and set that environment variable.
+
+### Custom AI clients
+
+Register `https://tbf-mcp.severnbli.dev/mcp` as a Streamable HTTP server named `tgbotbase`.
+If the server requires a token, configure the `Authorization: Bearer <token>` header.
+For local use, clients that support `mcpServers` JSON can use this stdio configuration:
 ```json
 { "mcpServers": { "tgbotbase": { "command": "docker",
   "args": ["run", "-i", "--rm", "severnbli/telegram-bot-framework-mcp:8.0.0"] } } }
 ```
-</details>
 
-**Check it works:** run `/mcp` in Claude Code, or ask *"What framework version does tgbotbase serve?"*
+**Check it works:** ask *"Call `framework_version` on tgbotbase. Which NuGet version and source commit does it serve?"*
 The answer should mention `8.0.0` and commit `5952b7a`.
 
 > [!TIP]
@@ -92,6 +109,37 @@ For a custom guide, `TGBOTBASE_GUIDE` can also point to a standalone Markdown fi
 > a word inside a comment reported as a type). For exact behavior, read the file with `get_file`.
 
 ## Example prompts
+
+### Codex – update an existing bot
+
+Paste this into Codex from your bot's repository:
+
+```text
+Find the TelegramBotBase version used by this project and compare it with
+tgbotbase's framework_version. Migrate the bot to TelegramBotBase 8.0.0.
+Use ask to find the migration guide, then verify the builder and session
+APIs with get_symbol and get_file. Preserve the bot's commands, navigation
+and saved state. Build the project, run its tests and report any behavior
+that still needs a live Telegram check.
+```
+
+### Custom AI – diagnose a callback
+
+Paste this into a chat with the MCP tools enabled and replace the placeholders:
+
+```text
+My bot uses TelegramBotBase [version]. After I click a button, [symptom].
+Here is the form's Action and Render code:
+[paste code without secrets]
+
+Use tgbotbase to check framework_version and search get_gotchas for the
+symptom. Read the relevant guide section and verify the callback flow in
+the source with get_file. Explain the cause, show the smallest C# fix and
+give me one way to test it. Flag any version mismatch before suggesting
+an API change.
+```
+
+### More prompts for any client
 
 - "Using tgbotbase, write a form with a paged `ButtonGrid`. Check the real `ButtonGrid` source for the API."
 - "Which controls exist and how do they differ? Use `find_subclasses` on `ControlBase`."
