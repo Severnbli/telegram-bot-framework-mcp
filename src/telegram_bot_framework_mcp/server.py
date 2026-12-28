@@ -69,27 +69,46 @@ TYPE_RE = re.compile(
     r"^\s*(?P<mods>(?:(?:public|internal|protected|private|abstract|static|sealed|partial|readonly|unsafe)\s+)*)"
     r"(?P<kind>class|interface|enum|struct|record)\s+(?P<name>\w+)(?P<gen><[^>{]*>)?\s*(?::\s*(?P<bases>[^\n{]+?))?\s*(?:where\b[^\n{]*)?$"
 )
-MEMBER_RE = re.compile(r"^\s*(public|protected)\s+(?!class\b|interface\b|enum\b|struct\b|record\b)([^=;{(]+?(?:\([^)]*\)|\s*\{|\s*=>|;|\s*$))")
+MEMBER_RE = re.compile(r"^(?:public|protected)\s+")
+INTERFACE_MEMBER_RE = re.compile(r"^(?:event\s+)?[\w.<>?,\[\] ]+\s+\w+(?:<[^>]+>)?\s*[(\{;]")
+ENUM_MEMBER_RE = re.compile(r"^\w+(?:\s*=\s*[^,]+)?,?$")
 
 
 def parse_cs(text: str) -> list[dict]:
-    """Return types: {kind,name,bases,doc,members:[sig]} (regex based, good enough for API diffs)."""
+    """Index C# declarations and signatures from the checked-out source."""
     types, cur, doc = [], None, []
-    for line in text.splitlines():
+    lines = text.splitlines()
+    namespace = re.search(r"^\s*namespace\s+([\w.]+)", text, re.M)
+    for i, line in enumerate(lines):
         s = line.strip()
         if s.startswith("///"):
             doc.append(re.sub(r"</?[a-zA-Z][^>]*>", "", s[3:]).strip())
             continue
-        m = TYPE_RE.match(line)
-        if m and not s.startswith(("//", "*")):
+        if not s or s.startswith(("//", "*")):
+            continue
+        s = re.sub(r"^(?:\[[^\]]+\]\s*)+", "", s)
+        if not s:
+            continue
+        m = TYPE_RE.match(s.rstrip("{ "))
+        if m:
             cur = {"kind": m["kind"], "name": m["name"] + (m["gen"] or ""), "bases": (m["bases"] or "").strip(),
-                   "public": "public" in m["mods"], "doc": " ".join(d for d in doc if d), "members": []}
+                   "namespace": namespace.group(1) if namespace else "", "public": "public" in m["mods"],
+                   "doc": " ".join(d for d in doc if d), "members": []}
             types.append(cur)
-        elif cur and (mm := MEMBER_RE.match(line)):
-            sig = re.sub(r"\s+", " ", mm.group(0)).strip(" {=>")
-            cur["members"].append(sig)
-        if s and not s.startswith("["):
-            doc = []
+        elif s == "}":
+            cur = None if cur and cur["kind"] in ("enum", "interface") else cur
+        elif cur and cur["kind"] == "enum" and ENUM_MEMBER_RE.fullmatch(s):
+            cur["members"].append(s.rstrip(","))
+        elif cur and (MEMBER_RE.match(s) or (cur["kind"] == "interface" and INTERFACE_MEMBER_RE.match(s))):
+            # A declaration can span multiple lines, including a generic constraint after the parameters.
+            sig = s
+            j = i + 1
+            while j < len(lines) and (sig.count("(") > sig.count(")") or lines[j].strip().startswith("where ")):
+                sig += " " + lines[j].strip()
+                j += 1
+            sig = re.split(r"\s*=>|\s*\{\s*$|\s*:\s*(?:base|this)\(", sig, maxsplit=1)[0]
+            cur["members"].append(re.sub(r"\s+", " ", sig).rstrip("; "))
+        doc = []
     return types
 
 
@@ -127,7 +146,7 @@ def framework_version() -> str:
     date = _git("log", "-1", "--format=%cI").strip()
     csproj = _safe("TelegramBotBase/TelegramBotBase.csproj")
     deps = re.findall(r'PackageReference Include="([^"]+)" Version="([^"]+)"', csproj.read_text() if csproj else "")
-    tfm = re.search(r"<TargetFrameworks>([^<]+)", csproj.read_text()) if csproj else None
+    tfm = re.search(r"<TargetFrameworks?>([^<]+)", csproj.read_text()) if csproj else None
     return (f"TelegramBotBase NuGet version: {NUGET_VERSION}\ncommit: {sha}\ncommit date: {date}\n"
             f"target frameworks: {tfm.group(1) if tfm else '?'}\n"
             "dependencies: " + ", ".join(f"{n} {v}" for n, v in deps))
@@ -182,7 +201,8 @@ def get_symbol(name: str) -> str:
     for path, t in _symbols():
         if t["name"].split("<")[0] == name.split("<")[0]:
             res.append(f"{t['kind']} {t['name']}" + (f" : {t['bases']}" if t["bases"] else "")
-                       + f"\nfile: {path}\ndoc: {t['doc'] or '-'}\nmembers:\n  " + "\n  ".join(t["members"]))
+                       + f"\nnamespace: {t['namespace'] or '-'}\nfile: {path}\ndoc: {t['doc'] or '-'}\nmembers:\n  "
+                       + "\n  ".join(t["members"]))
     if not res:
         names = sorted({t["name"].split("<")[0] for _, t in _symbols()})
         close = difflib.get_close_matches(name.split("<")[0], names, n=5, cutoff=0.6)
